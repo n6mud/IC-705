@@ -1,0 +1,76 @@
+﻿<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>IC-705 • TX EQ preview</title>
+<style>
+*{box-sizing:border-box}body{background:#090f17;color:#edf3fc;font:16px/1.5 system-ui;margin:0}
+main{width:min(796px,96%);margin:4vh auto}header,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+header{margin:0 4px 16px;color:#a8bdd3;letter-spacing:2px;font:600 13px system-ui}b{color:#ffae44}
+canvas{width:100%;display:block;touch-action:none;cursor:pointer;user-select:none}
+section{padding:10px;background:#111c29;border-radius:15px;border:1px solid #324054;box-shadow:0 16px 42px #0006}
+p{color:#c1cfe0;font-size:15px}button,.file{border:1px solid #3a506a;border-radius:7px;background:#182638;color:#e7f1ff;padding:10px 14px;font:600 14px system-ui;cursor:pointer}
+button:hover,.file:hover{background:#253f5a}button:disabled{opacity:.5;cursor:default}.row{justify-content:start}
+#info{color:#93b3ca;font-size:14px;overflow-wrap:anywhere}audio{width:100%;margin:12px 0 0;height:40px}
+footer{margin-top:14px;border-top:1px solid #223346;padding-top:10px;color:#93a8bf;font-size:13px}
+</style>
+<main><header><span>IC-705 &nbsp; / &nbsp; TRANSMIT AUDIO</span><b>OFFLINE PREVIEW</b></header>
+<section><canvas width=1440 height=816 tabindex=0 aria-label="Five or ten band TX equalizer. Use 1 through 5 to select band, up and down for gain, left and right for Q, B for bypass."></canvas></section>
+<p>Tap <b>BANDS</b> to switch between 5 and 10. Drag a point up or down for gain. Tap a band, then slide its Q value left for <b>wide</b> or right for <b>sharp</b>. Use − and + for fine steps. Tap EQ ON to compare with bypass.</p>
+<div class=row><label for=frequency>Selected band frequency (Hz)</label><input id=frequency type=number min=40 max=6000 step=1 value=70 style="width:100px;padding:10px"><span><span id=limits></span></span></div>
+<div class=row><button id=example>Try example</button><button id=undo>Undo</button><button id=save>Save settings</button><button id=load>Recall</button><button id=export>Export TX curve</button><label class=file>Open audio<input id=file type=file accept="audio/*" hidden></label></div>
+<audio controls loop hidden></audio><p id=info role=status>Flat response · Q 1.0 on all five bands</p>
+<footer>The blue line shows the combined EQ. Orange dashes show the selected band alone. The scale expands for overlapping boosts. Audio plays locally with reduced input level. This preview does not connect to your radio.</footer>
+</main><script>
+const cv=document.querySelector('canvas'),c=cv.getContext('2d'),info=document.querySelector('#info'),audio=document.querySelector('audio');
+c.scale(3,3);c.textAlign='center';c.textBaseline='middle';c.lineCap='round';
+const rgb=n=>'#'+n.toString(16).padStart(6,'0');
+const env={pow:Math.pow,cos:Math.cos,log:Math.log,sin:Math.sin,
+ rect(x,y,w,h,col,r){c.fillStyle=rgb(col);c.beginPath();c.roundRect(x,y,w,h,r);c.fill()},
+ line(x,y,X,Y,col,w){c.strokeStyle=rgb(col);c.lineWidth=w;c.beginPath();c.moveTo(x,y);c.lineTo(X,Y);c.stroke()},
+ dot(x,y,r,col){c.fillStyle=rgb(col);c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill()},
+ label(x,y,p,size,col){let mem=new Uint8Array(eq.memory.buffer),s='';while(mem[p])s+=String.fromCharCode(mem[p++]);c.fillStyle=rgb(col);c.font='bold '+size+'px Arial';c.fillText(s,x,y+1)}};
+const eq=new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob('WASM_DATA'),v=>v.charCodeAt(0))),{env}).exports;
+eq.configure(48000);
+let ac,filters=[],trim,src,down=false,history=[],timer;
+const all=[0,1,2,3,4,5,6,7,8,9],state=()=>all.map(i=>[eq.gain_db(i),eq.quality(i),eq.frequency(i)]);
+const btn=id=>document.getElementById(id);
+function remember(){history.push([state(),eq.enabled(),eq.band_count()]);if(history.length>50)history.shift()}
+const defaultHz=[70,160,320,2400,5000,100,500,800,1250,3200];
+function apply(rows){rows.forEach(([g,q,f],i)=>{eq.set_frequency(i,f??defaultHz[i]);eq.edit(i,Math.round(g*2),q)});draw()}
+btn('frequency').onchange=()=>{let input=btn('frequency');if(!input.checkValidity()){input.reportValidity();return}remember();eq.set_frequency(eq.selected(),Number(input.value));draw()};
+function draw(){
+ btn('frequency').max=6000;
+ btn('limits').textContent='40?'+btn('frequency').max+' Hz';
+ eq.render();let i=eq.selected();
+ btn('frequency').value=eq.frequency(i);
+ btn('undo').disabled=!history.length;
+ info.textContent=(eq.enabled()?'TX EQ':'Bypassed')+'  ·  '+eq.frequency(i)+' Hz   /   '+eq.gain_db(i)+' dB   /   Q '+(eq.quality(i)/10).toFixed(1);
+ if(trim)trim.gain.setTargetAtTime(eq.band_count()===10?.0025:.05,ac.currentTime,.012);
+ filters.forEach((b,j)=>{b.frequency.setTargetAtTime(eq.frequency(j),ac.currentTime,.012);b.gain.setTargetAtTime(eq.enabled()&&j<eq.band_count()?eq.gain_db(j):0,ac.currentTime,.012);b.Q.setTargetAtTime(eq.quality(j)/10||.05,ac.currentTime,.012)})
+}
+function xy(e){let r=cv.getBoundingClientRect();return [Math.floor(480*(e.clientX-r.left)/r.width),Math.floor(272*(e.clientY-r.top)/r.height)]}
+cv.onpointerdown=e=>{if(!e.isPrimary)return;cv.setPointerCapture(e.pointerId);down=true;remember();let [x,y]=xy(e);eq.touch(x,y);draw();
+if(y>=210&&(x<60||x>=180&&x<300||x>=420))timer=setTimeout(()=>{timer=setInterval(()=>{eq.touch(x,y);draw()},100)},400)};
+cv.onpointermove=e=>{if(down&&e.isPrimary){eq.move_touch(...xy(e));draw()}};
+cv.onlostpointercapture=cv.onpointerup=cv.onpointercancel=()=>{clearTimeout(timer);clearInterval(timer);down=false;eq.release_touch()};
+cv.onkeydown=e=>{let k=e.key;if(!['1','2','3','4','5','6','7','8','9','0','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','b'].includes(k))return;e.preventDefault();remember();
+if(/^\d$/.test(k))eq.touch(((+k||10)-.5)*(480/eq.band_count()),180);else if(k==='b')eq.bypass(eq.enabled());else eq.touch(({ArrowUp:210,ArrowDown:25,ArrowLeft:262,ArrowRight:448})[k],242);draw()};
+btn('example').onclick=()=>{remember();eq.bypass(0);eq.reset_eq();if(eq.band_count()===10){draw();return}apply([[2,8],[-2,14],[-3,11],[3,16],[1,21]])};
+btn('undo').onclick=()=>{if(history.length){let [r,on,n]=history.pop();eq.set_bands(n);eq.bypass(!on);apply(r)}};
+btn('export').onclick=()=>{
+ const bands=all.slice(0,eq.band_count());
+ const preset={format:bands.length===5?'IC705-TXEQ-1':'IC705-TXEQ-2',hz:bands.map(i=>eq.frequency(i)),gainDb:bands.map(i=>eq.gain_db(i)),qTenths:bands.map(i=>eq.quality(i))};
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(preset,null,2)],{type:'application/json'}));
+ a.download='TX-curve.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ info.textContent='Curve exported for the offline builder. Bypass is separate.'};
+btn('save').onclick=()=>{try{localStorage.setItem('txeq5',JSON.stringify({rows:state(),count:eq.band_count()}));info.textContent='Saved in this browser.'}catch{info.textContent='Browser storage unavailable.'}};
+btn('load').onclick=()=>{try{let saved=JSON.parse(localStorage.getItem('txeq5')),legacy=Array.isArray(saved),r=legacy?saved:saved.rows,n=legacy?5:saved.count;if(!Array.isArray(r)||![5,10].includes(n)||r.length!==(legacy?5:10)||!r.every(row=>Array.isArray(row)&&(row.length===2||row.length===3)&&Number.isInteger(row[0]*2)&&Math.abs(row[0])<=18&&Number.isInteger(row[1])&&row[1]>=0&&row[1]<=100&&(row.length===2||Number.isInteger(row[2])&&row[2]>=40&&row[2]<=(6000))))throw Error();remember();eq.set_bands(n);apply(r)}catch{info.textContent='No saved settings available.'}};
+btn('file').onchange=async e=>{let f=e.target.files[0];if(!f)return;
+try{if(!ac){
+ ac=new AudioContext();eq.configure(ac.sampleRate);let last=ac.createMediaElementSource(audio);
+ trim=ac.createGain();trim.gain.value=eq.band_count()===10?.0025:.05;last.connect(trim);last=trim;
+ for(let i of all){let b=ac.createBiquadFilter();b.type='peaking';b.frequency.value=eq.frequency(i);last.connect(b);filters.push(b);last=b}
+ last.connect(ac.destination)}
+await ac.resume();if(src)URL.revokeObjectURL(src);audio.src=src=URL.createObjectURL(f);audio.hidden=false;draw();info.textContent='Press play to audition '+f.name
+}catch{info.textContent='Audio preview unavailable in this browser.'}};
+audio.onerror=()=>info.textContent='Could not play this file. Try a WAV or MP3 recording.';
+draw();
+</script></html>
