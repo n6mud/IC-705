@@ -1,2 +1,6 @@
-/build/
+/build/*
+!/build/w14-eq-lab/
+/build/w14-eq-lab/*
+!/build/w14-eq-lab/verified/
+/build/w14-eq-lab/verified/manifest.json
 __pycache__/
